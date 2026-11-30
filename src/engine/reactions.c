@@ -1,5 +1,6 @@
 #include "engine/reactions.h"
 #include "data-structs/dynarr.h"
+#include "data-structs/hashmap.h"
 #include "defs.h"
 #include "engine/audio.h"
 #include "engine/camera.h"
@@ -10,170 +11,123 @@
 #include "services/csv.h"
 #include "utils/parsing.h"
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_stdinc.h>
 
 #define REACTION_SFX_MAX 5
 #define REACTION_SFX_VOICES_TOTAL 4
 
-
-
+// ```
+// typedef struct {
+//     fluid_type fluid_a;
+//     fluid_type fluid_b;
+//     tile_type tile;
+//     reaction_sfx sfx;
+// } fluid_fluid_into_tile;
+// ```
 typedef struct {
     fluid_type fluid_a;
     fluid_type fluid_b;
     tile_type tile;
-    Uint8 tile_coords_x;
-    Uint8 tile_coords_y;
-    // One of them picked at random each time it happens, at `sfx_volume`, from
-    // `REACTIONS_AUDIO_CSV_PATH`.
-    audio_wav* sfx[REACTION_SFX_MAX];
-    Uint8 sfx_count;
-    float sfx_volume;
+    reaction_sfx sfx;
 } fluid_fluid_into_tile;
 
-// A sound of the fluid fluid into tile reaction between `fluid_a` and
-// `fluid_b`, in any order, into `tile`.
-typedef struct {
-    fluid_type fluid_a;
-    fluid_type fluid_b;
-    tile_type tile;
-    const Uint8* mem;
-    size_t size;
-} ffit_sfx_file;
-
-static const char ffit_csv[] = {
-#embed REACTIONS_FLUID_FLUID_INTO_TILE_CSV_PATH suffix(, '\0')
+static const char fluid_fluid_csv[] = {
+#embed REACTIONS_FLUID_FLUID_CSV_PATH suffix(, '\0')
 };
 
 static const char audio_csv[] = {
 #embed REACTIONS_AUDIO_CSV_PATH suffix(, '\0')
 };
 
-static const Uint8 water_lava_stone_1_wav[] = {
-#embed REACTIONS_WATER_LAVA_STONE_1_SFX_PATH
-};
+static audio_wav* sfx_map[REACTIONS_SOUNDS_TOTAL + 1] = {0};
 
-static const ffit_sfx_file ffit_sfx_files[] = {
-    {fluid_water,
-     fluid_lava,
-     tile_stone,
-     water_lava_stone_1_wav,
-     sizeof(water_lava_stone_1_wav)},
-};
+static dynarr ffit_data = (dynarr){0};
 
-static fluid_fluid_into_tile* ffit_data = NULL;
-static size_t ffit_count = 0;
-
-// Shared by every reaction. Voices are created on the first sound instead of on
-// `REACTIONS_start()`, so reactions don't need `SFX_start()` before them. Only
-// the fluids thread plays them, so they aren't locked.
 static size_t sfx_voices[REACTION_SFX_VOICES_TOTAL] = {0};
 static bool sfx_voices_created = false;
 static Uint8 sfx_next_voice = 0;
 static Uint64 sfx_last_ns = 0;
 static bool sfx_played = false;
 
-// Seconds between any two reaction sounds, and pixels off the camera at which
-// they go silent, from `REACTIONS_AUDIO_CSV_PATH`.
 static double sfx_cooldown = 0.0;
 static double sfx_falloff_range = 0.0;
 
 
 
-static void load_fluid_fluid_into_tile_reactions(const char* csv) {
-    dynarr parsed = CSV_parse(csv);
-    ffit_count = count_csv_entries(&parsed);
-    ffit_data = SDL_calloc(ffit_count, sizeof(fluid_fluid_into_tile));
-    fluid_fluid_into_tile* r = ffit_data;
-    parsing_field fields[] = {
-        {"fluid A", parsing_fluid, &r->fluid_a},
-        {"fluid B", parsing_fluid, &r->fluid_b},
-        {"resulting tile", parsing_tile, &r->tile},
-        {"tile spritesheet x", parsing_uint8, &r->tile_coords_x},
-        {"tile spritesheet y", parsing_uint8, &r->tile_coords_y},
-    };
-    read_csv_table(&parsed, fields, SDL_arraysize(fields), sizeof(*r));
-    CSV_free(&parsed);
-
-    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Fluid fluid into tile reactions data loaded successfully.");
-}
-
-static bool is_same_ffit(fluid_fluid_into_tile r,
-                         fluid_type a,
-                         fluid_type b,
-                         tile_type tile) {
-    return r.tile == tile && ((r.fluid_a == a && r.fluid_b == b) ||
-                              (r.fluid_a == b && r.fluid_b == a));
-}
-
-// Its first section has the cooldown and falloff range shared by every
-// reaction, and its second the table of each fluid fluid into tile reaction's
-// volume, matched to the reactions by their fluids and resulting tile.
-static void load_audio_data(const char* csv) {
+static void load_base_audio_data(void) {
     parsing_field keys[] = {
         {"sfx_cooldown", parsing_double, &sfx_cooldown},
         {"falloff_range", parsing_double, &sfx_falloff_range},
     };
-    dynarr parsed = CSV_parse_section(csv, 0);
-    read_csv_keys(&parsed, keys, SDL_arraysize(keys));
-    CSV_free(&parsed);
-
-    typedef struct {
-        fluid_type fluid_a;
-        fluid_type fluid_b;
-        tile_type tile;
-        float volume;
-    } ffit_audio;
-    parsed = CSV_parse_section(csv, 1);
-    ffit_audio* rows =
-        SDL_calloc(count_csv_entries(&parsed), sizeof(ffit_audio));
-    parsing_field fields[] = {
-        {"fluid A", parsing_fluid, &rows->fluid_a},
-        {"fluid B", parsing_fluid, &rows->fluid_b},
-        {"resulting tile", parsing_tile, &rows->tile},
-        {"vol", parsing_float, &rows->volume},
-    };
-    size_t n =
-        read_csv_table(&parsed, fields, SDL_arraysize(fields), sizeof(*rows));
-    for (size_t i = 0; i < n; i++)
-        for (size_t j = 0; j < ffit_count; j++)
-            if (is_same_ffit(ffit_data[j],
-                             rows[i].fluid_a,
-                             rows[i].fluid_b,
-                             rows[i].tile))
-                ffit_data[j].sfx_volume = rows[i].volume;
-    SDL_free(rows);
-    CSV_free(&parsed);
+    dynarr section0 = CSV_parse_section(audio_csv, 0);
+    read_csv_keys(&section0, keys, SDL_arraysize(keys));
+    CSV_free(&section0);
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Reactions audio data loaded successfully.");
+                "Base reaction audio data loaded successfully.");
 }
 
-static void load_sfx(void) {
-    for (size_t i = 0; i < SDL_arraysize(ffit_sfx_files); i++) {
-        ffit_sfx_file f = ffit_sfx_files[i];
-        for (size_t j = 0; j < ffit_count; j++) {
-            fluid_fluid_into_tile* r = &ffit_data[j];
-            if (!is_same_ffit(*r, f.fluid_a, f.fluid_b, f.tile)) continue;
-            if (r->sfx_count >= REACTION_SFX_MAX) {
-                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                            "Fluid fluid into tile reaction %lu has more than "
-                            "%d SFX, ignoring the rest",
-                            j,
-                            REACTION_SFX_MAX);
-                continue;
+static void load_fluid_fluid_data(void) {
+    dynarr main_data = CSV_parse(fluid_fluid_csv);
+    reaction_product(*products)[FLUIDS_TOTAL][FLUIDS_TOTAL] =
+        read_csv_associative(&main_data,
+                             associative_fluid,
+                             associative_fluid,
+                             parsing_reaction_product);
+    CSV_free(&main_data);
+
+    dynarr sounds_data = CSV_parse_section(audio_csv, 1);
+    reaction_sounds(*sounds)[FLUIDS_TOTAL][FLUIDS_TOTAL] =
+        read_csv_associative(&sounds_data,
+                             associative_fluid,
+                             associative_fluid,
+                             parsing_reaction_sounds);
+    CSV_free(&sounds_data);
+
+    dynarr vols_data = CSV_parse_section(audio_csv, 2);
+    double (*vols)[FLUIDS_TOTAL][FLUIDS_TOTAL] = read_csv_associative(
+        &vols_data, associative_fluid, associative_fluid, parsing_double);
+    CSV_free(&vols_data);
+
+
+    // Parse and store the fluid+fluid=tile reactions
+    init_dynarr(&ffit_data, sizeof(fluid_fluid_into_tile));
+    for (int fluid_a = 0; fluid_a < FLUIDS_TOTAL; fluid_a++) {
+        for (int fluid_b = 0; fluid_b < FLUIDS_TOTAL; fluid_b++) {
+            reaction_product p = (*products)[fluid_a][fluid_b];
+            if (p.type == product_none) continue;
+            if (p.type == product_tile) {
+                fluid_fluid_into_tile reaction = (fluid_fluid_into_tile){
+                    .fluid_a = fluid_a,
+                    .fluid_b = fluid_b,
+                    .tile = p.tile,
+                    .sfx =
+                        {
+                            .sound = (*sounds)[fluid_a][fluid_b],
+                            .vol = (*vols)[fluid_a][fluid_b],
+                        },
+                };
+                push_to_dynarr(&reaction, &ffit_data);
             }
-            audio_wav* wav = AUDIO_create_wav(
-                "reaction", SDL_IOFromConstMem(f.mem, f.size), true);
-            if (wav) r->sfx[r->sfx_count++] = wav;
         }
     }
+
+    SDL_free(products);
+    SDL_free(sounds);
+    SDL_free(vols);
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Reaction data loaded successfully.");
+}
+
+
+static void load_sfx(void) {
+    REACTIONS_SOUNDS_MAP;
 }
 
 static void unload_sfx(void) {
-    for (size_t i = 0; i < ffit_count; i++)
-        for (Uint8 j = 0; j < ffit_data[i].sfx_count; j++)
-            AUDIO_destroy_wav(ffit_data[i].sfx[j]);
+    for (int i = 0; i < REACTIONS_SOUNDS_TOTAL; i++) {
+        AUDIO_destroy_wav(sfx_map[i]);
+    }
     if (sfx_voices_created)
         for (int i = 0; i < REACTION_SFX_VOICES_TOTAL; i++)
             SFX_del_voice(sfx_voices[i]);
@@ -185,16 +139,14 @@ static void unload_sfx(void) {
 
 
 void REACTIONS_start(void) {
-    load_fluid_fluid_into_tile_reactions(ffit_csv);
-    load_audio_data(audio_csv);
+    load_base_audio_data();
+    load_fluid_fluid_data();
     load_sfx();
 }
 
 void REACTIONS_stop(void) {
     unload_sfx();
-    SDL_free(ffit_data);
-    ffit_data = NULL;
-    ffit_count = 0;
+    deinit_dynarr(&ffit_data);
 }
 
 
@@ -242,10 +194,8 @@ static void clear_all_fluids(Uint32 x, Uint32 y, Uint32 w, Uint32 h) {
         FLUIDS_clear_at(x, y, w, h, type);
 }
 
-// Plays one of the sounds of `r` at random on the next voice at its volume, as
-// heard from `(x,y)`, unless it's within `sfx_cooldown` of the last one played.
 static void play_sfx(const fluid_fluid_into_tile* r, double x, double y) {
-    if (!r->sfx_count) return;
+    if (!r->sfx.sound) return;
     Uint64 now = SDL_GetTicksNS();
     if (sfx_played &&
         now - sfx_last_ns < (Uint64)(sfx_cooldown * SDL_NS_PER_SECOND))
@@ -258,10 +208,10 @@ static void play_sfx(const fluid_fluid_into_tile* r, double x, double y) {
         sfx_voices_created = true;
     }
     SFX_play_voice_2d(sfx_voices[sfx_next_voice],
-                      r->sfx[SDL_rand(r->sfx_count)],
+                      sfx_map[r->sfx.sound],
                       x,
                       y,
-                      r->sfx_volume,
+                      r->sfx.vol,
                       sfx_falloff_range);
     sfx_next_voice = (sfx_next_voice + 1) % REACTION_SFX_VOICES_TOTAL;
     sfx_last_ns = now;
@@ -304,17 +254,11 @@ void REACTIONS_do_fluid_fluid_into_tile_reactions(void) {
 
             // The first reaction on the list to happen clears the fluids, so
             // the ones after it don't get checked.
-            for (size_t i = 0; i < ffit_count; i++) {
-                fluid_fluid_into_tile r = ffit_data[i];
-                bool inside = react_inside_tile(&cells, r);
-                if (!inside && !react_with_top(&cells, &above, r)) continue;
-
-                tile product = (tile){
-                    .type = r.tile,
-                    .coords_x = r.tile_coords_x,
-                    .coords_y = r.tile_coords_y,
-                };
-                TILEMAP_set_at(x, y, 1, 1, (tile(*)[1][1]) & product);
+            for (size_t i = 0; i < ffit_data.len; i++) {
+                fluid_fluid_into_tile* r = dynarr_at(i, &ffit_data);
+                bool inside = react_inside_tile(&cells, *r);
+                if (!inside && !react_with_top(&cells, &above, *r)) continue;
+                TILEMAP_produce_tile_at(x, y, r->tile);
                 clear_all_fluids(cx, cy, FLUIDS_SPLIT_X, FLUIDS_SPLIT_Y);
                 if (!inside) clear_all_fluids(cx, cy - 1, FLUIDS_SPLIT_X, 1);
 
@@ -322,7 +266,7 @@ void REACTIONS_do_fluid_fluid_into_tile_reactions(void) {
                 double py = (y + 0.5) * SPRITESHEET_CELL_Y;
                 double dist = get_distance_sq(cam, px, py);
                 if (!closest || dist < closest_dist) {
-                    closest = &ffit_data[i];
+                    closest = dynarr_at(i, &ffit_data);
                     closest_dist = dist;
                     closest_x = px;
                     closest_y = py;
@@ -332,4 +276,22 @@ void REACTIONS_do_fluid_fluid_into_tile_reactions(void) {
         }
     }
     if (closest) play_sfx(closest, closest_x, closest_y);
+}
+
+
+
+hashmap REACTIONS_get_string_reaction_products_map(void) {
+    hashmap map;
+    init_hashmap(&map, sizeof(reaction_product));
+    set_on_hashmap(&(reaction_product){.type = product_none}, "", &map);
+    REACTIONS_FLUID_PRODUCT_TYPE_MAP;
+    REACTIONS_TILE_PRODUCT_TYPE_MAP;
+    return map;
+}
+
+hashmap REACTIONS_get_string_reaction_sounds_map(void) {
+    hashmap map;
+    init_hashmap(&map, sizeof(reaction_sounds));
+    REACTIONS_SOUNDS_STRING_MAP;
+    return map;
 }

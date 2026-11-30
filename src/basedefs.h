@@ -154,6 +154,10 @@ typedef enum {
 #define FLUIDS_BODIES_BGS_FADE_RATE 1.0f
 #define FLUIDS_Z_INDEX 10
 
+// Energies
+#define ENERGIES_CONVERT_RATE 1.0f
+#define ENERGIES_ERASE_RATE 1.0f
+
 // Particles
 #define PARTICLES_SPLIT_X 2
 #define PARTICLES_SPLIT_Y 2

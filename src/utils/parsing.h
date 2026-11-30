@@ -2,30 +2,36 @@
 #include "data-structs/dynarr.h"
 #include <SDL3/SDL.h>
 
+// clang-format off
 // What a CSV value is read as, which is the type it's written as.
 //
 // ```
 // enum parsing_type {
-//     parsing_double, // double
-//     parsing_float,  // float
-//     parsing_int,    // int
-//     parsing_uint8,  // Uint8
-//     parsing_sint8,  // Sint8
-//     parsing_uint32, // Uint32
-//     parsing_bool,   // bool, from 0 or 1
-//     parsing_fluid,  // fluid_type, from its name
-//     parsing_tile,   // tile_type, from its name
-//     parsing_particle, // particle_type, from its name, particle_none if empty
-//     parsing_particle_shader, // particle_shader, from its name, base if empty
-//     parsing_bgs_track, // bgs_track, from its name, bgs_track_none if empty
-//     parsing_jump_class,  // jump_class, from its name
-//     parsing_fall_class,  // fall_class, from its name
-//     parsing_run_class,   // run_class, from its name
-//     parsing_swim_class,  // swim_class, from its name
-//     parsing_size_class,  // size_class, from its name
-//     parsing_color,  // SDL_FColor, from 4 values from 0 to 255
+//     parsing_double,             // double
+//     parsing_float,              // float
+//     parsing_int,                // int
+//     parsing_uint8,              // Uint8
+//     parsing_sint8,              // Sint8
+//     parsing_uint32,             // Uint32
+//     parsing_bool,               // bool, from 0 or 1
+//     parsing_fluid,              // fluid_type, from its name
+//     parsing_energy,             // energy_type, from its name
+//     parsing_energy_interaction, // interaction, from its name
+//     parsing_tile,               // tile_type, from its name
+//     parsing_particle,           // particle_type, from its name, particle_none if empty
+//     parsing_particle_shader,    // particle_shader, from its name, base if empty
+//     parsing_reaction_sounds,    // reaction_sounds, from its name
+//     karsing_reaction_product,   // reaction_product, from its name
+//     parsing_bgs_track,          // bgs_track, from its name, bgs_track_none if empty
+//     parsing_jump_class,         // jump_class, from its name
+//     parsing_fall_class,         // fall_class, from its name
+//     parsing_run_class,          // run_class, from its name
+//     parsing_swim_class,         // swim_class, from its name
+//     parsing_size_class,         // size_class, from its name
+//     parsing_color,              // SDL_FColor, from 4 values from 0 to 255
 // };
 // ```
+// clang-format on
 typedef enum {
     parsing_double,
     parsing_float,
@@ -35,9 +41,13 @@ typedef enum {
     parsing_uint32,
     parsing_bool,
     parsing_fluid,
+    parsing_energy,
+    parsing_energy_interaction,
     parsing_tile,
     parsing_particle,
     parsing_particle_shader,
+    parsing_reaction_sounds,
+    parsing_reaction_product,
     parsing_bgs_track,
     parsing_jump_class,
     parsing_fall_class,
@@ -47,6 +57,22 @@ typedef enum {
     parsing_size_class,
     parsing_color,
 } parsing_type;
+
+// For association tables, they associate values of these types parsed from the
+// name strings.
+//
+// ```
+// enum {
+//     association_tile,
+//     association_fluid,
+//     association_energy,
+// } association_type;
+// ```
+typedef enum {
+    associative_tile,
+    associative_fluid,
+    associative_energy,
+} associative_type;
 
 // A value read from a CSV and written on `dst` as `type`. On key/value CSVs,
 // `key` is the first cell of its row and `at` is which of the values after it
@@ -98,6 +124,21 @@ size_t read_csv_table(const dynarr* csv,
                       const parsing_field* fields,
                       size_t n,
                       size_t entry_size);
+
+// Parses a table that's an association between two types. For example, a
+// fluid-tile association would have all fluid names on the first column as keys
+// and all the tile names on the first row as keys, so the cell on the water row
+// and stone column would be their value. `type1` is the type of the first
+// column keys, and `type2` is the type of the first row keys, and `valtype` is
+// the type of the values. The function returns a pointer to a 2D array
+// containing the parsed values, so going back to the first example,
+// `arr[fluid_water][tile_stone]` would contain the value parsed from the cell
+// at water and stone. The array is dynamically allocated and must be freed with
+// an `SDL_free()` call.
+void* read_csv_associative(const dynarr* csv,
+                           associative_type type1,
+                           associative_type type2,
+                           parsing_type valtype);
 
 // Fields of the frames of the `animation` `anim`, on the rows `<name>_anim_x`,
 // `<name>_anim_y` and `<name>_anim_dur`, each column a frame. Needs

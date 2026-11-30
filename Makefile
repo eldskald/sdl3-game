@@ -60,7 +60,7 @@ debug:
 	$(DEV_CC) $(SRC_FILES) $(DEV_COMP_FLAGS) $(LANG_FLAGS) -g $(DEV_LINK_FLAGS) -o dev$(EXT)
 
 test:
-	$(DEV_CC) $(TEST_SRC_FILES) $(TEST_STUBBED_FILES) $(TEST_FILES) -O3 -Itests $(DEV_COMP_FLAGS) $(DEV_LINK_FLAGS) -o test -DTEST -fsanitize=address
+	$(DEV_CC) $(TEST_SRC_FILES) $(TEST_STUBBED_FILES) $(TEST_FILES) -g -Itests $(DEV_COMP_FLAGS) $(DEV_LINK_FLAGS) -o test -DTEST -fsanitize=address
 
 windows:
 	$(WIN_CC) $(RELEASE_SRC_FILES) $(WIN_COMP_FLAGS) -O3 $(LANG_FLAGS) $(WIN_LINK_FLAGS) -o $(GAME_NAME).exe

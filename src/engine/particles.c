@@ -596,7 +596,7 @@ void PARTICLES_draw(graphics_texture* spritesheet) {
 hashmap PARTICLES_get_string_particle_types_map(void) {
     hashmap map;
     init_hashmap(&map, sizeof(particle_type));
-    PARTICLES_CSV_STRING_MAP(&map);
+    PARTICLES_CSV_STRING_MAP;
     return map;
 }
 

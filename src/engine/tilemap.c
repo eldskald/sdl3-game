@@ -14,20 +14,12 @@
 #include "utils/parsing.h"
 #include <SDL3/SDL.h>
 
-
-
 #define TILE_SFX_MAX 5
 #define TILE_SFX_VOICES_TOTAL 4
 #define SIN75 0.9659258
 #define COS75 0.2588190
 
 
-
-typedef struct {
-    struct {
-        Uint8 x, y;
-    } coords[256];
-} autotile_table;
 
 typedef struct {
     particle_type particle;
@@ -45,6 +37,26 @@ typedef struct {
     float count_per_pixel;
 } land_particles;
 
+typedef struct {
+    audio_wav* wavs[TILE_SFX_MAX];
+    Uint8 count;
+    float volume;
+} tile_sfx;
+
+typedef struct {
+    Uint8 prod_x, prod_y;
+    step_particles step_p;
+    tile_sfx step_s;
+    land_particles land_p;
+    tile_sfx land_s;
+} tile_type_data;
+
+typedef struct {
+    struct {
+        Uint8 x, y;
+    } coords[256];
+} autotile_table;
+
 // A sound embedded on the executable that plays when stepping or landing on
 // `type`, a `tile_type` or a `fluid_type` depending on the table it's on. A
 // `NULL` `mem` with a `0` `size` is for no sound, so `type` plays nothing.
@@ -54,16 +66,11 @@ typedef struct {
     size_t size;
 } tile_sfx_file;
 
-// The sounds that can play when stepping or landing on a tile type, one of them
-// picked at random each time, at `volume`.
-typedef struct {
-    audio_wav* wavs[TILE_SFX_MAX];
-    Uint8 count;
-    float volume;
-} tile_sfx;
 
 
-
+static const char tiles_csv[] = {
+#embed TILEMAP_TILES_CSV_PATH suffix(, '\0')
+};
 static const char dirt_json[] = {
 #embed TILEMAP_DIRT_AUTOTILE_PATH suffix(, '\0')
 };
@@ -105,10 +112,7 @@ static dynarr autotiles = (dynarr){0};
 static Uint8 autotile_ids[SPRITESHEET_X / SPRITESHEET_CELL_X]
                          [SPRITESHEET_Y / SPRITESHEET_CELL_Y] = {0};
 
-static step_particles step_on_particles[TILEMAP_TILE_TYPES_TOTAL] = {0};
-static land_particles land_on_particles[TILEMAP_TILE_TYPES_TOTAL] = {0};
-static tile_sfx tile_step_sfx[TILEMAP_TILE_TYPES_TOTAL] = {0};
-static tile_sfx tile_land_sfx[TILEMAP_TILE_TYPES_TOTAL] = {0};
+static tile_type_data tiles[TILEMAP_TILE_TYPES_TOTAL] = {0};
 
 static tile_sfx fluids_step_sfx[FLUIDS_TOTAL] = {0};
 static tile_sfx fluids_land_sfx[FLUIDS_TOTAL] = {0};
@@ -148,9 +152,26 @@ static dynarr get_layer_data(dynarr* layers, const char* prefix) {
     return (dynarr){0};
 }
 
-// Loads a Tiled automapping rule map into a new lookup table. Each output tile
-// is the center of a 3x3 block on the input layer, where each neighbor is
-// either occupied, empty or 0 for either way.
+// Tile types have a `tile_none` at zero, so we need to be careful when parsing.
+static void load_tiles(const char* tiles_csv) {
+    dynarr parsed = CSV_parse(tiles_csv);
+    struct {
+        Uint8 prod_x, prod_y;
+    } rows[TILEMAP_TILE_TYPES_TOTAL - 1] = {0};
+    parsing_field fields[] = {
+        {"prod_x", parsing_uint8, &rows[0].prod_x},
+        {"prod_y", parsing_uint8, &rows[0].prod_y},
+    };
+    read_csv_table(&parsed, fields, SDL_arraysize(fields), sizeof(rows[0]));
+    CSV_free(&parsed);
+    for (int i = 1; i < TILEMAP_TILE_TYPES_TOTAL; i++) {
+        tiles[i].prod_x = rows[i - 1].prod_x;
+        tiles[i].prod_y = rows[i - 1].prod_y;
+    }
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Tile types map data loaded successfully.");
+}
+
 static void load_autotile(const char* json) {
     jsondata* data = JSON_parse(json);
     int w = (int)JSON_get("width", data)->num;
@@ -260,7 +281,7 @@ static void load_step_on_particles(const char* csv) {
     size_t n =
         read_csv_table(&parsed, fields, SDL_arraysize(fields), sizeof(rows[0]));
     for (size_t i = 0; i < n; i++)
-        step_on_particles[rows[i].type] = rows[i].data;
+        tiles[rows[i].type].step_p = rows[i].data;
     CSV_free(&parsed);
 }
 
@@ -282,7 +303,7 @@ static void load_land_on_particles(const char* csv) {
     size_t n =
         read_csv_table(&parsed, fields, SDL_arraysize(fields), sizeof(rows[0]));
     for (size_t i = 0; i < n; i++)
-        land_on_particles[rows[i].type] = rows[i].data;
+        tiles[rows[i].type].land_p = rows[i].data;
     CSV_free(&parsed);
 }
 
@@ -301,19 +322,19 @@ static void load_sfx_volumes(void) {
     struct {
         tile_type type;
         float step_vol, land_vol;
-    } tiles[TILEMAP_TILE_TYPES_TOTAL] = {0};
+    } data[TILEMAP_TILE_TYPES_TOTAL] = {0};
     parsing_field tile_fields[] = {
-        {"tile", parsing_tile, &tiles[0].type},
-        {"step_vol", parsing_float, &tiles[0].step_vol},
-        {"land_vol", parsing_float, &tiles[0].land_vol},
+        {"tile", parsing_tile, &data[0].type},
+        {"step_vol", parsing_float, &data[0].step_vol},
+        {"land_vol", parsing_float, &data[0].land_vol},
     };
     parsed = CSV_parse_section(audio_csv, 1);
     size_t n = read_csv_table(
-        &parsed, tile_fields, SDL_arraysize(tile_fields), sizeof(tiles[0]));
+        &parsed, tile_fields, SDL_arraysize(tile_fields), sizeof(data[0]));
     CSV_free(&parsed);
     for (size_t i = 0; i < n; i++) {
-        tile_step_sfx[tiles[i].type].volume = tiles[i].step_vol;
-        tile_land_sfx[tiles[i].type].volume = tiles[i].land_vol;
+        tiles[data[i].type].step_s.volume = data[i].step_vol;
+        tiles[data[i].type].land_s.volume = data[i].land_vol;
     }
 
     struct {
@@ -335,8 +356,27 @@ static void load_sfx_volumes(void) {
     }
 }
 
-// Loads `f` into `set`, unless it's full or `f` has no sound.
-static void add_sfx(tile_sfx* set, tile_sfx_file f, const char* name) {
+static void add_tile_sfx(tile_sfx_file f, bool is_step, const char* name) {
+    if (!f.mem) return;
+    if ((tiles[f.type].step_s.count >= TILE_SFX_MAX && is_step) ||
+        (tiles[f.type].land_s.count >= TILE_SFX_MAX && !is_step)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "More than %d %s SFX, ignoring the rest",
+                    TILE_SFX_MAX,
+                    name);
+        return;
+    }
+    tile_sfx* set = NULL;
+    if (is_step)
+        set = &tiles[f.type].step_s;
+    else
+        set = &tiles[f.type].land_s;
+    audio_wav* wav =
+        AUDIO_create_wav(name, SDL_IOFromConstMem(f.mem, f.size), true);
+    if (wav) set->wavs[set->count++] = wav;
+}
+
+static void add_fluid_sfx(tile_sfx* set, tile_sfx_file f, const char* name) {
     if (!f.mem) return;
     if (set->count >= TILE_SFX_MAX) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
@@ -350,17 +390,35 @@ static void add_sfx(tile_sfx* set, tile_sfx_file f, const char* name) {
     if (wav) set->wavs[set->count++] = wav;
 }
 
-// Loads the `n` `files` into `sets`, indexed by their types.
 static void load_sfx(const tile_sfx_file* files,
                      size_t n,
+                     bool is_fluid,
+                     bool is_step,
                      tile_sfx* sets,
                      const char* name) {
-    for (size_t i = 0; i < n; i++)
-        add_sfx(&sets[files[i].type], files[i], name);
+    if (is_fluid) {
+        for (size_t i = 0; i < n; i++)
+            add_fluid_sfx(&sets[files[i].type], files[i], name);
+    } else {
+        for (size_t i = 0; i < n; i++)
+            add_tile_sfx(files[i], is_step, name);
+    }
 }
 
-// Frees the `n` `sets`.
-static void unload_sfx(tile_sfx* sets, size_t n) {
+static void unload_tile_sfx(void) {
+    for (int type = 0; type < TILEMAP_TILE_TYPES_TOTAL; type++) {
+        tile_sfx step = tiles[type].step_s;
+        tile_sfx land = tiles[type].land_s;
+        for (int i = 0; i < step.count; i++)
+            AUDIO_destroy_wav(step.wavs[i]);
+        for (int i = 0; i < land.count; i++)
+            AUDIO_destroy_wav(land.wavs[i]);
+        tiles[type].step_s = (tile_sfx){0};
+        tiles[type].land_s = (tile_sfx){0};
+    }
+}
+
+static void unload_fluid_sfx(tile_sfx* sets, size_t n) {
     for (size_t t = 0; t < n; t++) {
         for (int i = 0; i < sets[t].count; i++)
             AUDIO_destroy_wav(sets[t].wavs[i]);
@@ -443,7 +501,6 @@ static void play_sfx(const tile_sfx* set, double x, double y, double vol) {
         now - sfx_last_ns < (Uint64)(sfx_cooldown * SDL_NS_PER_SECOND))
         return;
     if (!sfx_voices_created) {
-        // Without SFX started, there's nothing to play them on
         for (int i = 0; i < TILE_SFX_VOICES_TOTAL; i++)
             if (SFX_new_voice(audio_bus_gameplay_sounds, &sfx_voices[i]))
                 return;
@@ -465,24 +522,33 @@ static void play_sfx(const tile_sfx* set, double x, double y, double vol) {
 
 void TILEMAP_start(void) {
     init_dynarr(&autotiles, sizeof(autotile_table));
+    load_tiles(tiles_csv);
     load_autotile(dirt_json);
     load_autotile(stone_json);
     load_step_on_particles(step_on_particles_csv);
     load_land_on_particles(land_on_particles_csv);
     load_sfx(tile_step_sfx_files,
              SDL_arraysize(tile_step_sfx_files),
-             tile_step_sfx,
+             false,
+             true,
+             NULL,
              "step");
     load_sfx(tile_land_sfx_files,
              SDL_arraysize(tile_land_sfx_files),
-             tile_land_sfx,
+             false,
+             false,
+             NULL,
              "land");
     load_sfx(fluids_step_sfx_files,
              SDL_arraysize(fluids_step_sfx_files),
+             true,
+             true,
              fluids_step_sfx,
              "fluids step");
     load_sfx(fluids_land_sfx_files,
              SDL_arraysize(fluids_land_sfx_files),
+             true,
+             false,
              fluids_land_sfx,
              "fluids land");
     load_sfx_volumes();
@@ -494,12 +560,9 @@ void TILEMAP_start(void) {
 void TILEMAP_stop(void) {
     TILEMAP_clear();
     delete_sfx_voices();
-    unload_sfx(tile_step_sfx, TILEMAP_TILE_TYPES_TOTAL);
-    unload_sfx(tile_land_sfx, TILEMAP_TILE_TYPES_TOTAL);
-    unload_sfx(fluids_step_sfx, FLUIDS_TOTAL);
-    unload_sfx(fluids_land_sfx, FLUIDS_TOTAL);
-    SDL_memset(step_on_particles, 0, sizeof(step_on_particles));
-    SDL_memset(land_on_particles, 0, sizeof(land_on_particles));
+    unload_tile_sfx();
+    unload_fluid_sfx(fluids_step_sfx, FLUIDS_TOTAL);
+    unload_fluid_sfx(fluids_land_sfx, FLUIDS_TOTAL);
     deinit_dynarr(&autotiles);
     SDL_memset(autotile_ids, 0, sizeof(autotile_ids));
 }
@@ -584,17 +647,20 @@ void TILEMAP_draw(void) {
 
 
 
-void TILEMAP_step_on(SDL_FRect rect, Sint8 dir, double weight) {
+void TILEMAP_step_on(SDL_FRect rect,
+                     Sint8 dir,
+                     double weight,
+                     double sound_vol) {
     tile_type type = get_tile_under(rect);
     if (!type) return;
 
-    play_sfx(pick_sfx(rect, fluids_step_sfx, &tile_step_sfx[type]),
+    play_sfx(pick_sfx(rect, fluids_step_sfx, &tiles[type].step_s),
              rect.x + rect.w / 2,
              rect.y + rect.h,
-             weight);
+             sound_vol);
 
     // Thrown up and behind the body, at 45 degrees
-    step_particles p = step_on_particles[type];
+    step_particles p = tiles[type].step_p;
     if (p.particle == particle_none || !p.count) return;
     PARTICLES_emit(
         p.particle,
@@ -608,16 +674,16 @@ void TILEMAP_step_on(SDL_FRect rect, Sint8 dir, double weight) {
         });
 }
 
-void TILEMAP_land_on(SDL_FRect rect, double weight) {
+void TILEMAP_land_on(SDL_FRect rect, double weight, double sound_vol) {
     tile_type type = get_tile_under(rect);
     if (!type) return;
 
-    play_sfx(pick_sfx(rect, fluids_land_sfx, &tile_land_sfx[type]),
+    play_sfx(pick_sfx(rect, fluids_land_sfx, &tiles[type].land_s),
              rect.x + rect.w / 2,
              rect.y + rect.h,
-             weight);
+             sound_vol);
 
-    land_particles p = land_on_particles[type];
+    land_particles p = tiles[type].land_p;
     Uint32 count = (Uint32)SDL_lroundf(p.count_per_pixel * rect.w);
     if (p.particle == particle_none || !count) return;
     PARTICLES_emit(p.particle,
@@ -631,14 +697,38 @@ void TILEMAP_land_on(SDL_FRect rect, double weight) {
                    });
 }
 
+int TILEMAP_produce_tile_at(Uint16 x, Uint16 y, tile_type type) {
+    if (x < 0 || y < 0 || x > TILEMAP_SIZE_X || y > TILEMAP_SIZE_Y) {
+        SDL_LogWarn(
+            SDL_LOG_CATEGORY_APPLICATION,
+            "Tried to produce tile of type %d at %d,%d which is out of range",
+            type,
+            x,
+            y);
+        return 1;
+    }
+    if (!map) {
+        map = SDL_calloc(TILEMAP_SIZE_X * TILEMAP_SIZE_Y, sizeof(tile));
+    }
+    (*map)[x][y] = (tile){
+        .type = type,
+        .platform = false,
+        .coords_x = tiles[type].prod_x,
+        .coords_y = tiles[type].prod_y,
+    };
+    for (int i = -1; i <= 1; i++) {
+        for (int j = -1; j <= 1; j++) {
+            update_autotile(x + i, y + j, true);
+        }
+    }
+    return 0;
+}
+
 
 
 hashmap TILEMAP_get_string_tile_types_map(void) {
     hashmap map;
     init_hashmap(&map, sizeof(tile_type));
-    set_on_hashmap(&(tile_type){tile_dirt}, "dirt", &map);
-    set_on_hashmap(&(tile_type){tile_stone}, "stone", &map);
-    set_on_hashmap(&(tile_type){tile_wood}, "wood", &map);
-    set_on_hashmap(&(tile_type){tile_metal}, "metal", &map);
+    TILEMAP_CSV_STRING_MAP;
     return map;
 }

@@ -42,7 +42,7 @@ void test_reactions(void) {
            (bool[]){
                t.type == tile_metal,
                t.coords_x == 12,
-               t.coords_y == 12,
+               t.coords_y == 0,
                probe0[0][0].volume[fluid_water] == 0.0f,
                probe0[1][0].volume[fluid_water] == 0.0f,
                probe0[0][1].volume[fluid_water] == 0.0f,
@@ -72,7 +72,7 @@ void test_reactions(void) {
            (bool[]){
                t.type == tile_metal,
                t.coords_x == 12,
-               t.coords_y == 12,
+               t.coords_y == 0,
                above.type == 0,
                probe1[0][0].volume[fluid_water] == 0.0f,
                probe1[1][0].volume[fluid_water] == 0.0f,
@@ -101,7 +101,7 @@ void test_reactions(void) {
            (bool[]){
                t.type == tile_metal,
                t.coords_x == 12,
-               t.coords_y == 12,
+               t.coords_y == 0,
                probe2[0][0].volume[fluid_water] == 0.0f,
                probe2[1][0].volume[fluid_lava] == 0.0f,
            });
@@ -125,7 +125,7 @@ void test_reactions(void) {
            (bool[]){
                t.type == tile_metal,
                t.coords_x == 12,
-               t.coords_y == 12,
+               t.coords_y == 0,
                probe3[0][0].volume[fluid_water] == 0.0f,
                probe3[0][0].volume[fluid_lava] == 0.0f,
            });
@@ -151,7 +151,7 @@ void test_reactions(void) {
            (bool[]){
                t.type == tile_metal,
                t.coords_x == 12,
-               t.coords_y == 12,
+               t.coords_y == 0,
                above.type == 0,
                probe4[0][0].volume[fluid_water] == 0.0f,
                probe4[0][1].volume[fluid_lava] == 0.0f,

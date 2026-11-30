@@ -1236,14 +1236,17 @@ void FLUIDS_update(void) {
     // same tick.
     for (Uint8 t = 0; t < FLUIDS_TOTAL; t++) {
         fluid_type type = ordered[t];
+        bool moved = false;
         for (Uint8 m = 0; m < 3; m++) {
             Uint32 n = count_due_steps(
                 &move_timers[m][type], get_move_time(type, m), dt);
-            for (; n > 0; n--)
+            for (; n > 0; n--) {
                 moves[m](t);
+                moved = true;
+            }
         }
         step_depressurize(t);
-        step_stabilize_surfaces(t);
+        if (moved) step_stabilize_surfaces(t);
     }
 
     // Mods, splashes and landing particles all write on the grid
@@ -2104,6 +2107,6 @@ void FLUIDS_ripple_at(Uint32 x, Uint32 y, Uint32 size, double strength) {
 hashmap FLUIDS_get_string_fluid_types_map(void) {
     hashmap map;
     init_hashmap(&map, sizeof(fluid_type));
-    FLUIDS_CSV_STRING_MAP(&map);
+    FLUIDS_CSV_STRING_MAP;
     return map;
 }

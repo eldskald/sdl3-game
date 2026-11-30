@@ -67,6 +67,11 @@
 
 
 
+// Energies
+#define ENERGIES_CSV_PATH "data/simulation/energies.csv"
+
+
+
 // Particles
 #define PARTICLES_CSV_PATH "data/graphics/particles.csv"
 
@@ -86,10 +91,8 @@
 
 
 // Reactions
-#define REACTIONS_FLUID_FLUID_INTO_TILE_CSV_PATH "data/simulation/reactions/fluid-fluid-into-tile.csv"
-#define REACTIONS_AUDIO_CSV_PATH                 "data/audio/reactions.csv"
-
-#define REACTIONS_WATER_LAVA_STONE_1_SFX_PATH "res/sfx/fluids/lava/steam-burst.wav"
+#define REACTIONS_FLUID_FLUID_CSV_PATH "data/simulation/reactions/fluid-fluid.csv"
+#define REACTIONS_AUDIO_CSV_PATH       "data/audio/reactions.csv"
 
 
 

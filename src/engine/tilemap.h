@@ -8,7 +8,7 @@
 // ```
 // enum { TILEMAP_TILE_TYPES };
 // ```
-typedef enum { TILEMAP_TILE_TYPES } tile_type;
+typedef enum { tile_none, TILEMAP_TILE_TYPES } tile_type;
 
 // Tile information. The `coords_x` and `coords_y` mean this tile's sprite
 // coords in the spritesheet in tiles, so if they're `0 0` it means the first
@@ -63,15 +63,25 @@ void TILEMAP_clear(void);
 // stepped on. `rect` is the body's rect stepping on the tile. If `rect` is
 // standing on a tile, checks which tile it is and then plays the SFX and emits
 // the particles. `dir` is `1` if the body is going right, `-1` if it's going
-// left, and `weight` is a multiplier for volume of the sound and initial speed
-// of the particles.
-void TILEMAP_step_on(SDL_FRect rect, Sint8 dir, double weight);
+// left, and `weight` is a multiplier for the initial speed of the particles
+// while `sound_vol` is for the sound.
+void TILEMAP_step_on(SDL_FRect rect,
+                     Sint8 dir,
+                     double weight,
+                     double sound_vol);
 
 // Plays a sound effect and emits particles associated with the tile type being
 // landed on. Similar to `TILEMAP_step_on()`, except the particles come from the
-// entire segment touching the tile. `weight` is a multiplier for volume of the
-// sound and initial speed of the particles.
-void TILEMAP_land_on(SDL_FRect rect, double weight);
+// entire segment touching the tile. `weight` is a multiplier for initial speed
+// of the particles while `sound_vol` is for the sound.
+void TILEMAP_land_on(SDL_FRect rect, double weight, double sound_vol);
+
+
+
+// Adds a tile of type `type` at `x,y`, with spritesheet coords `prod_x,prod_y`
+// on the `type`'s row on the tiles CSV file. This is meant for producing tiles
+// out of reactions. Returns `1` if `x,y` is out of range, `0` if all is fine.
+int TILEMAP_produce_tile_at(Uint16 x, Uint16 y, tile_type type);
 
 
 

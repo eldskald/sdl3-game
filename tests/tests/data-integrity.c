@@ -1,18 +1,18 @@
 #include "tests/data-integrity.h"
+#include "../../out/paths.h" // Actual filepaths, not the mocked ones
 #include "data-structs/dynarr.h"
 #include "data-structs/hashmap.h"
 #include "defs.h"
 #include "engine/bgs.h"
+#include "engine/energies.h"
 #include "engine/entity.h"
 #include "engine/fluids.h"
 #include "engine/particles.h"
+#include "engine/reactions.h"
 #include "engine/tilemap.h"
-// The real files are checked, not the mocks on `tests/paths.h`.
-#include "../../out/paths.h"
 #include "services/csv.h"
 #include "tests.h"
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_stdinc.h>
 #include <stdio.h>
 
 // Type a CSV value must have to be read by its loader.
@@ -25,8 +25,12 @@ typedef enum {
     val_bool,
     val_fluid,
     val_tile,
+    val_energy,
+    val_energy_interaction,
     val_particle,
     val_particle_shader,
+    val_reaction_sound,
+    val_reaction_product,
     val_bgs_track,
     val_jump_class,
     val_fall_class,
@@ -35,6 +39,13 @@ typedef enum {
     val_fly_class,
     val_size_class,
 } val_type;
+
+// For associative tables
+typedef enum {
+    associative_tile,
+    associative_fluid,
+    associative_energy
+} associative_type;
 
 // Row of a key/value CSV, a key followed by `min` up to `max` values if it's an
 // array.
@@ -90,13 +101,16 @@ static const char fluid_particles_csv[] = {
 static const char fluids_csv[] = {
 #embed FLUIDS_CSV_PATH suffix(, '\0')
 };
-static const char ffit_csv[] = {
-#embed REACTIONS_FLUID_FLUID_INTO_TILE_CSV_PATH suffix(, '\0')
+static const char energies_csv[] = {
+#embed ENERGIES_CSV_PATH suffix(, '\0')
+};
+static const char reactions_fluid_fluid_csv[] = {
+#embed REACTIONS_FLUID_FLUID_CSV_PATH suffix(, '\0')
 };
 static const char platforms_csv[] = {
 #embed CHUNKS_PLATFORMS_CSV_PATH suffix(, '\0')
 };
-static const char types_map_csv[] = {
+static const char tiles_csv[] = {
 #embed TILEMAP_TILES_CSV_PATH suffix(, '\0')
 };
 static const char particles_csv[] = {
@@ -115,10 +129,14 @@ static const char tracks_csv[] = {
 #embed BGS_TRACKS_CSV_PATH suffix(, '\0')
 };
 
-static hashmap fluid_names = (hashmap){0};
 static hashmap tile_names = (hashmap){0};
+static hashmap fluid_names = (hashmap){0};
+static hashmap energy_names = (hashmap){0};
+static hashmap energy_interaction_names = (hashmap){0};
 static hashmap particle_names = (hashmap){0};
 static hashmap particle_shader_names = (hashmap){0};
+static hashmap reaction_product_names = (hashmap){0};
+static hashmap reaction_sounds_names = (hashmap){0};
 static hashmap bgs_track_names = (hashmap){0};
 static hashmap jump_class_names = (hashmap){0};
 static hashmap fall_class_names = (hashmap){0};
@@ -136,11 +154,17 @@ static void finish(const char* path, report* r) {
 static bool is_val(const char* s, val_type type) {
     if (type == val_fluid) return get_from_hashmap(s, &fluid_names);
     if (type == val_tile) return get_from_hashmap(s, &tile_names);
-    // Empty ones are `particle_none` and `particle_shader_base`.
+    if (type == val_energy) return get_from_hashmap(s, &energy_names);
+    if (type == val_energy_interaction)
+        return get_from_hashmap(s, &energy_interaction_names);
     if (type == val_particle)
         return !s[0] || get_from_hashmap(s, &particle_names);
     if (type == val_particle_shader)
         return !s[0] || get_from_hashmap(s, &particle_shader_names);
+    if (type == val_reaction_product)
+        return get_from_hashmap(s, &reaction_product_names);
+    if (type == val_reaction_sound)
+        return !s[0] || get_from_hashmap(s, &reaction_sounds_names);
     if (type == val_bgs_track) return get_from_hashmap(s, &bgs_track_names);
     if (type == val_jump_class) return get_from_hashmap(s, &jump_class_names);
     if (type == val_fall_class) return get_from_hashmap(s, &fall_class_names);
@@ -185,10 +209,18 @@ static const char* val_type_name(val_type type) {
         return "a fluid type";
     case val_tile:
         return "a tile type";
+    case val_energy:
+        return "an energy type";
+    case val_energy_interaction:
+        return "an energy interaction";
     case val_particle:
         return "a particle type or empty";
     case val_particle_shader:
         return "a particle shader or empty";
+    case val_reaction_product:
+        return "a reaction product";
+    case val_reaction_sound:
+        return "a reaction sound";
     case val_bgs_track:
         return "a background sound track";
     case val_jump_class:
@@ -203,6 +235,18 @@ static const char* val_type_name(val_type type) {
         return "a fly class";
     case val_size_class:
         return "a size class";
+    }
+    return "";
+}
+
+static const char* associative_type_name(associative_type type) {
+    switch (type) {
+    case associative_tile:
+        return "a tile type";
+    case associative_fluid:
+        return "a fluid type";
+    case associative_energy:
+        return "an energy type";
     }
     return "";
 }
@@ -333,7 +377,108 @@ static int get_column(dynarr* parsed, const char* name) {
     return -1;
 }
 
+// Checks as a CSV that's an associative table, that's a table with top and side
+// headers. The ones on the side are type `type_a` while the ones on top are
+// `type_b`, both containing all of the possible enums in any order and without
+// repeating. Each other cell is of type `val`. This will check if the CSV has
+// all of the enums, no repetitions and all filled cells are of type `val`.
+// Always assume `parsed` is
+static void check_associative_csv(report* r,
+                                  dynarr* parsed,
+                                  associative_type type_a,
+                                  associative_type type_b,
+                                  val_type val) {
+    int h = get_header(parsed);
+    check(r, h >= 0, "Missing the top associative header row");
+    if (h < 0) return;
 
+    int side_total = 0;
+    int side_start = 0;
+    val_type side_val = 0;
+    switch (type_a) {
+    case associative_tile:
+        side_total = TILEMAP_TILE_TYPES_TOTAL;
+        side_start = 1;
+        side_val = val_tile;
+        break;
+    case associative_fluid:
+        side_total = FLUIDS_TOTAL;
+        side_start = 0;
+        side_val = val_fluid;
+        break;
+    case associative_energy:
+        side_total = ENERGIES_TOTAL;
+        side_start = 0;
+        side_val = val_energy;
+        break;
+    }
+    check(r,
+          parsed->len == (side_total - side_start) + 1 - h,
+          "Associative table's side values col with wrong size");
+    for (int i = 1; i <= side_total - side_start - h; i++) {
+        char* cell = CSV_cell(0, CSV_row(i, parsed));
+        check(r,
+              is_val(cell, side_val),
+              "Associative table's side values col with a non %s",
+              associative_type_name(type_a));
+        for (int j = 1; j < i; j++) {
+            check(r,
+                  SDL_strcmp(cell, CSV_cell(0, CSV_row(j, parsed))) != 0,
+                  "Associative table's side values col with repeating values");
+        }
+    }
+
+    int top_total = 0;
+    int top_start = 0;
+    val_type top_val = 0;
+    switch (type_b) {
+    case associative_tile:
+        top_total = TILEMAP_TILE_TYPES_TOTAL;
+        top_start = 1;
+        top_val = val_tile;
+        break;
+    case associative_fluid:
+        top_total = FLUIDS_TOTAL;
+        top_start = 0;
+        top_val = val_fluid;
+        break;
+    case associative_energy:
+        top_total = ENERGIES_TOTAL;
+        top_start = 0;
+        top_val = val_energy;
+        break;
+    }
+    dynarr* top = CSV_row(h, parsed);
+    check(r,
+          top->len == (top_total - top_start) + 1,
+          "Associative table's top values row with wrong size");
+    for (int i = 1; i <= top_total - top_start; i++) {
+        char* cell = CSV_cell(i, top);
+        check(r,
+              is_val(cell, top_val),
+              "Associative table's top row's %d's entry not %s",
+              i,
+              associative_type_name(type_b));
+        for (int j = 1; j < i; j++) {
+            check(r,
+                  SDL_strcmp(cell, CSV_cell(j, top)) != 0,
+                  "Associative table's top values row with repeating values");
+        }
+    }
+
+    for (int i = 1; i <= top_total - top_start; i++) {
+        for (int j = 1; j <= side_total - side_start - h; j++) {
+            dynarr* row = CSV_row(j, parsed);
+            char* cell = row->len > i ? CSV_cell(i, row) : "";
+            check(r,
+                  is_val(cell, val) || SDL_strlen(cell) == 0,
+                  "Entry %d,%d not %s",
+                  i,
+                  j,
+                  val_type_name(val));
+        }
+    }
+}
 
 static void check_bloom(void) {
     const key_spec specs[] = {
@@ -934,41 +1079,50 @@ static void check_tiles_audio(void) {
     finish(TILEMAP_AUDIO_CSV_PATH, &r);
 }
 
-static void check_fluid_fluid_into_tile(void) {
-    const column_spec specs[] = {
-        {"fluid A", val_fluid},
-        {"fluid B", val_fluid},
-        {"resulting tile", val_tile},
-        {"tile spritesheet x", val_uint8},
-        {"tile spritesheet y", val_uint8},
-    };
+static void check_energies(void) {
+    dynarr parsed = CSV_parse(energies_csv);
     report r = (report){0};
-    dynarr parsed = CSV_parse(ffit_csv);
-    check_columns_csv(&r, &parsed, specs, SDL_arraysize(specs));
+    check_associative_csv(&r,
+                          &parsed,
+                          associative_energy,
+                          associative_energy,
+                          val_energy_interaction);
     CSV_free(&parsed);
-    finish(REACTIONS_FLUID_FLUID_INTO_TILE_CSV_PATH, &r);
+    finish(ENERGIES_CSV_PATH, &r);
 }
 
-// Its first section has the reactions' cooldown and falloff range, and its
-// second the table of each fluid fluid into tile reaction's volume.
+static void check_reactions_fluid_fluid(void) {
+    dynarr parsed = CSV_parse(reactions_fluid_fluid_csv);
+    report r = (report){0};
+    check_associative_csv(&r,
+                          &parsed,
+                          associative_fluid,
+                          associative_fluid,
+                          val_reaction_product);
+    CSV_free(&parsed);
+    finish(REACTIONS_FLUID_FLUID_CSV_PATH, &r);
+}
+
 static void check_reactions_audio(void) {
+    report r = (report){0};
     const key_spec keys[] = {
         {"sfx_cooldown", val_double, 1, 1},
         {"falloff_range", val_double, 1, 1},
     };
-    const column_spec specs[] = {
-        {"fluid A", val_fluid},
-        {"fluid B", val_fluid},
-        {"resulting tile", val_tile},
-        {"vol", val_double},
-    };
-    report r = (report){0};
     dynarr parsed = CSV_parse_section(reactions_audio_csv, 0);
     check_keys_csv(&r, &parsed, keys, SDL_arraysize(keys));
     CSV_free(&parsed);
+
     parsed = CSV_parse_section(reactions_audio_csv, 1);
-    check_columns_csv(&r, &parsed, specs, SDL_arraysize(specs));
+    check_associative_csv(
+        &r, &parsed, associative_fluid, associative_fluid, val_reaction_sound);
     CSV_free(&parsed);
+
+    parsed = CSV_parse_section(reactions_audio_csv, 2);
+    check_associative_csv(
+        &r, &parsed, associative_fluid, associative_fluid, val_double);
+    CSV_free(&parsed);
+
     finish(REACTIONS_AUDIO_CSV_PATH, &r);
 }
 
@@ -986,21 +1140,22 @@ static void check_platforms(void) {
     finish(CHUNKS_PLATFORMS_CSV_PATH, &r);
 }
 
-static void check_types_map(void) {
+static void check_tiles(void) {
     const column_spec specs[] = {
         {"type", val_tile},
         {"x", val_uint8},
         {"y", val_uint8},
         {"w", val_uint8},
         {"h", val_uint8},
+        {"prod_x", val_uint8},
+        {"prod_y", val_uint8},
     };
     report r = (report){0};
-    dynarr parsed = CSV_parse(types_map_csv);
+    dynarr parsed = CSV_parse(tiles_csv);
     check_columns_csv(&r, &parsed, specs, SDL_arraysize(specs));
     CSV_free(&parsed);
     finish(TILEMAP_TILES_CSV_PATH, &r);
 }
-
 
 static void check_particles(void) {
     const column_spec specs[] = {
@@ -1140,8 +1295,12 @@ void test_data_integrity(void) {
 
     fluid_names = FLUIDS_get_string_fluid_types_map();
     tile_names = TILEMAP_get_string_tile_types_map();
+    energy_names = ENERGIES_get_string_energy_types_map();
+    energy_interaction_names = ENERGIES_get_string_energy_interactions_map();
     particle_names = PARTICLES_get_string_particle_types_map();
     particle_shader_names = PARTICLES_get_string_particle_shaders_map();
+    reaction_product_names = REACTIONS_get_string_reaction_products_map();
+    reaction_sounds_names = REACTIONS_get_string_reaction_sounds_map();
     bgs_track_names = BGS_get_string_tracks_map();
     jump_class_names = ENTITY_get_string_jump_classes_map();
     fall_class_names = ENTITY_get_string_fall_classes_map();
@@ -1165,15 +1324,18 @@ void test_data_integrity(void) {
     check_fluids();
     check_fluids_audio();
     check_tiles_audio();
-    check_fluid_fluid_into_tile();
+    check_reactions_fluid_fluid();
     check_reactions_audio();
     check_platforms();
-    check_types_map();
+    check_tiles();
+    check_energies();
     check_particles();
     check_tracks();
 
-    deinit_hashmap(&fluid_names);
     deinit_hashmap(&tile_names);
+    deinit_hashmap(&fluid_names);
+    deinit_hashmap(&energy_names);
+    deinit_hashmap(&energy_interaction_names);
     deinit_hashmap(&particle_names);
     deinit_hashmap(&particle_shader_names);
     deinit_hashmap(&bgs_track_names);
