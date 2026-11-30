@@ -1,6 +1,6 @@
 #pragma once
 
-// Replaces `src/paths.h` on tests, since `-Itests` comes before `-Isrc`. It's
+// Replaces `out/paths.h` on tests, since `-Itests` comes before `-Iout`. It's
 // the same paths, but the files the tests check against point to their mocks.
 #include "../out/paths.h"
 
@@ -12,7 +12,7 @@
 #undef FLUIDS_CSV_PATH
 #undef FLUIDS_PARTICLES_CSV_PATH
 #undef FLUIDS_RIPPLES_CSV_PATH
-#undef REACTIONS_FLUID_FLUID_INTO_TILE_CSV_PATH
+#undef REACTIONS_FLUID_FLUID_CSV_PATH
 #undef PHYSICS_PROPS_CSV_PATH
 #undef TEXT_ABLE_5_PATH
 #undef BGS_TRACKS_CSV_PATH
@@ -35,8 +35,8 @@
 #define FLUIDS_RIPPLES_CSV_PATH "tests/mocks/graphics/ripples.csv"
 
 // Reactions
-#define REACTIONS_FLUID_FLUID_INTO_TILE_CSV_PATH                               \
-    "tests/mocks/simulation/reactions/fluid-fluid-into-tile.csv"
+#define REACTIONS_FLUID_FLUID_CSV_PATH                                         \
+    "tests/mocks/simulation/reactions/fluid-fluid.csv"
 
 // Physics
 #define PHYSICS_PROPS_CSV_PATH "tests/mocks/graphics/props.csv"

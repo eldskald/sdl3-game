@@ -1,5 +1,14 @@
-sfx_cooldown,0.05
-falloff_range,160
-
-fluid A,fluid B,resulting tile,vol
-water,lava,stone,1
+sfx_cooldown,0.05,,,
+falloff_range,160,,,
+,,,,
+sounds,water,lava,acid,sludge
+water,,steam,,
+lava,,,,
+acid,,,,
+sludge,,,,
+,,,,
+volumes,water,lava,acid,sludge
+water,,1,,
+lava,,,,
+acid,,,,
+sludge,,,,

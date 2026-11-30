@@ -189,7 +189,8 @@ update_sprite(spider_state* s, size_t entity_id, size_t body_id, body b) {
     if (anim != s->anim) {
         if (s->anim == spider_anim_airborne)
             TILEMAP_land_on((SDL_FRect){.x = b.x, .y = b.y, .w = b.w, .h = b.h},
-                            data.entity.weight);
+                            data.entity.weight,
+                            0.0f);
         s->anim = anim;
         play_anim(s);
     }

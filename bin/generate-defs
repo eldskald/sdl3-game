@@ -51,6 +51,7 @@ particles_hlsl_out=out/out_particles.hlsli
 
 tiles_csv=data/simulation/tiles.csv
 fluids_csv=data/simulation/fluids.csv
+energies_csv=data/simulation/energies.csv
 particles_csv=data/graphics/particles.csv
 bgs_csv=data/audio/tracks.csv
 
@@ -111,16 +112,23 @@ echo "Basedefs finished."
 echo "Generating tile defs..."
 
 cdefs=""
+cmap=""
+tile_product_types=""
 count=1
 while IFS=, read -r tile _; do
     [[ $tile == "type" ]] && continue
     tiles+="${tile} "
     cdefs+="tile_${tile}, "
+    cmap+="set_on_hashmap(&(tile_type){tile_${tile}}, \"${tile}\", &map);"
+    tile_product_types+="set_on_hashmap(&(reaction_product){.type = product_tile, .tile = tile_${tile}}, \"${tile}\", &map);"
     ((count++))
 done < $tiles_csv
 cdefs="${cdefs%??}" # Trim last two chars (a comma and a space)
-echo "#define TILEMAP_TILE_TYPES tile_none, ${cdefs}" >> $c_defs
+cmap="${cmap%?}" # Trim the last semi colon
+tile_product_types="${tile_product_types%?}" # Trim the last semi colon
+echo "#define TILEMAP_TILE_TYPES ${cdefs}" >> $c_defs
 echo "#define TILEMAP_TILE_TYPES_TOTAL ${count}" >> $c_defs
+echo "#define TILEMAP_CSV_STRING_MAP ${cmap}" >> $c_defs
 
 echo "Tile defs generated successfully."
 
@@ -132,21 +140,24 @@ echo "" >> $c_defs
 # Fluid defines
 cdefs=""
 cmap=""
+fluid_product_types=""
 count=0
 while IFS=, read -r fluid _; do
     [[ $fluid == "fluid" ]] && continue
     fluids+="${fluid} "
     cdefs+="fluid_${fluid}, "
-    cmap+="set_on_hashmap(&(fluid_type){fluid_${fluid}}, \"${fluid}\", X);"
+    cmap+="set_on_hashmap(&(fluid_type){fluid_${fluid}}, \"${fluid}\", &map);"
+    fluid_product_types+="set_on_hashmap(&(reaction_product){.type = product_fluid, .fluid = fluid_${fluid}}, \"${fluid}\", &map);"
     ((count++))
     echo "#define FLUIDS_${fluid^^} ${count}" >> $fluids_hlsl_out
 done < $fluids_csv
 cdefs="${cdefs%??}" # Trim last two chars (a comma and a space)
 cmap="${cmap%?}" # Trim the last semi colon
+fluid_product_types="${fluid_product_types%?}" # Trim the last semi colon
 
 echo "#define FLUIDS_TYPES ${cdefs}" >> $c_defs
 echo "#define FLUIDS_TOTAL ${count}" >> $c_defs
-echo "#define FLUIDS_CSV_STRING_MAP(X) ${cmap}" >> $c_defs
+echo "#define FLUIDS_CSV_STRING_MAP ${cmap}" >> $c_defs
 echo "" >> $c_defs
 echo "" >> $fluids_hlsl_out
 echo "#endif" >> $fluids_hlsl_out
@@ -193,6 +204,26 @@ echo "Fluid defs generated successfully."
 
 
 
+echo "Generating energies defs..."
+macro=""
+cmap=""
+count=0
+while IFS=, read -r energy _; do
+    [[ $energy == "" ]] && continue
+    cmap+="set_on_hashmap(&(energy_type){energy_${energy}}, \"${energy}\", &map);"
+    macro+="energy_${energy}, "
+    ((count++))
+done < $energies_csv
+macro="${macro%??}"
+echo "#define ENERGIES_TYPES ${macro}" >> $c_defs
+echo "#define ENERGIES_TOTAL ${count}" >> $c_defs
+echo "#define ENERGIES_CSV_STRING_MAP ${cmap}" >> $c_defs
+echo "" >> $c_defs
+
+echo "Energies defs generated successfully."
+
+
+
 echo "Generating BGS defs..."
 
 macro=""
@@ -220,24 +251,45 @@ count=1
 while IFS=, read -r particle _; do
     [[ $particle == "particle" ]] && continue
     cdefs+="particle_${particle}, "
-    cmap+="set_on_hashmap(&(particle_type){particle_${particle}}, \"${particle}\", X);"
+    cmap+="set_on_hashmap(&(particle_type){particle_${particle}}, \"${particle}\", &map);"
     echo "#define PARTICLES_${particle^^} ${count}" >> $particles_hlsl_out
     ((count++))
 done < $particles_csv
 
 echo "#define PARTICLES_TYPES ${cdefs}" >> $c_defs
-echo "#define PARTICLES_CSV_STRING_MAP(X) ${cmap}" >> $c_defs
+echo "#define PARTICLES_CSV_STRING_MAP ${cmap}" >> $c_defs
 echo "#define PARTICLES_TOTAL ${count}" >> $c_defs
-echo "" >> $c_defs
 
 echo "" >> $particles_hlsl_out
 echo "#endif" >> $particles_hlsl_out
+
 
 echo "Particle defs generated successfully."
 
 
 
-echo "Copying basedefs into defs..."
+echo "Generating reaction defs..."
+
+echo "" >> $c_defs
+macro=""
+count=0
+for file in $(find "${sfx_dir}/reactions" -type f -name '*.wav'); do
+    filename=${file/"${sfx_dir}/reactions/"/}
+    name=${filename/".wav"/}
+    macro+="reaction_sounds_${name}, "
+    ((count++))
+done
+macro="${macro%??}" # Trim last two chars (a comma and a space)
+echo "#define REACTIONS_SOUNDS ${macro}" >> $c_defs
+echo "#define REACTIONS_SOUNDS_TOTAL ${count}" >> $c_defs
+echo "#define REACTIONS_TILE_PRODUCT_TYPE_MAP ${tile_product_types}" >> $c_defs
+echo "#define REACTIONS_FLUID_PRODUCT_TYPE_MAP ${fluid_product_types}" >> $c_defs
+
+echo "Reaction defs generated successfully."
+
+
+
+echo "Copying basepaths into paths..."
 
 cat $c_basepaths >> $c_paths
 echo "" >> $c_paths
@@ -308,6 +360,25 @@ for sfx in splash ripple; do
     done
     echo "#define FLUID_${sfx^^}_WAV_FILES ${arr}" >> $c_paths
 done
+
+echo "" >> $c_paths
+map=""
+stringmap=""
+count=0
+for file in $(find "${sfx_dir}/reactions" -type f -name '*.wav'); do
+    filename=${file/"${sfx_dir}/reactions/"/}
+    name=${filename/".wav"/}
+    echo "static const unsigned char reactions_${name}_wav[] = {" >> $c_paths
+    echo "#embed \"${file}\"" >> $c_paths
+    echo "};" >> $c_paths
+    map+="sfx_map[reaction_sounds_${name}] = AUDIO_create_wav(\"reaction ${name}\", SDL_IOFromConstMem(reactions_${name}_wav, SDL_arraysize(reactions_${name}_wav)), true);"
+    stringmap+="set_on_hashmap(&(reaction_sounds){reaction_sounds_${name}}, \"${name}\", &map);"
+    ((count++))
+done
+map="${map%?}" # Trim last semi-colon
+stringmap="${stringmap%?}" # Trim last semi-colon
+echo "#define REACTIONS_SOUNDS_MAP ${map}" >> $c_paths
+echo "#define REACTIONS_SOUNDS_STRING_MAP ${stringmap}" >> $c_paths
 
 echo "SFX paths generated successfully."
 

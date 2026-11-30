@@ -5,6 +5,7 @@
 #include "engine/bgs.h"
 #include "engine/camera.h"
 #include "engine/chunks.h"
+#include "engine/energies.h"
 #include "engine/entity.h"
 #include "engine/events.h"
 #include "engine/fluids.h"
@@ -257,6 +258,7 @@ int GAME_MANAGER_start(void) {
     FLAMES_start();
     FLUIDS_start();
     REACTIONS_start();
+    ENERGIES_start();
     PLAYER_start();
     ENTITY_start();
     FROG_start();
@@ -300,6 +302,7 @@ void GAME_MANAGER_stop(void) {
     VINES_stop();
     FLAMES_stop();
     FLUIDS_stop();
+    ENERGIES_stop();
     REACTIONS_stop();
     SFX_stop();
     BGS_stop();

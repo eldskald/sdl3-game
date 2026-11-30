@@ -1,5 +1,5 @@
-type,x,y,w,h
-dirt,0,0,4,12
-stone,4,0,4,14
-wood,8,0,4,7
-metal,12,0,4,10
+type,x,y,w,h,prod_x,prod_y
+dirt,0,0,4,12,0,0
+stone,4,0,4,14,5,0
+wood,8,0,4,7,8,0
+metal,12,0,4,10,12,0
